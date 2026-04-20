@@ -97,6 +97,14 @@ $tanggal_akhir = isset($_GET['tanggal_akhir']) ? $_GET['tanggal_akhir'] : date('
             color: #666;
             font-size: 12px;
         }
+        .error-box {
+            background: #f8d7da;
+            color: #721c24;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            border: 1px solid #f5c6cb;
+        }
     </style>
 </head>
 <body>
@@ -118,45 +126,52 @@ $tanggal_akhir = isset($_GET['tanggal_akhir']) ? $_GET['tanggal_akhir'] : date('
     <!-- Filter -->
     <div class="filter-box">
         <div class="filter-group">
-            <label>Tanggal Awal</label>
+            <label>📅 Tanggal Awal</label>
             <input type="date" id="tgl_awal" value="<?= $tanggal_awal ?>">
         </div>
         <div class="filter-group">
-            <label>Tanggal Akhir</label>
+            <label>📅 Tanggal Akhir</label>
             <input type="date" id="tgl_akhir" value="<?= $tanggal_akhir ?>">
         </div>
-        <button class="btn-filter" onclick="filterLaporan()">Tampilkan</button>
+        <button class="btn-filter" onclick="filterLaporan()">🔍 Tampilkan</button>
         <button class="btn-filter" onclick="window.print()" style="background:#27ae60;">🖨️ Cetak</button>
     </div>
 
     <?php
-    // Ambil data transaksi
-    $query = "SELECT 
-                DATE(tanggal) as tgl,
-                COUNT(*) as jml_transaksi,
-                SUM(total_belanja) as total_kotor,
-                SUM(diskon) as total_diskon,
-                SUM(total_setelah_diskon) as total_bersih
-              FROM transaksi 
-              WHERE DATE(tanggal) BETWEEN '$tanggal_awal' AND '$tanggal_akhir'
-              GROUP BY DATE(tanggal)
-              ORDER BY tgl DESC";
-    
-    $result = $conn->query($query);
-    
-    // Hitung total keseluruhan
-    $total_keseluruhan = 0;
-    $total_diskon_keseluruhan = 0;
-    $total_transaksi = 0;
-    
-    while ($row = $result->fetch_assoc()) {
-        $total_keseluruhan += $row['total_bersih'];
-        $total_diskon_keseluruhan += $row['total_diskon'];
-        $total_transaksi += $row['jml_transaksi'];
-    }
-    
-    // Reset result pointer
-    $result->data_seek(0);
+    // Cek koneksi database
+    if (!$conn) {
+        echo '<div class="error-box">❌ Koneksi database gagal! Cek config.php</div>';
+    } else {
+        
+        // Query sederhana - TIDAK menggunakan kolom diskon
+        $query = "SELECT 
+                    DATE(tanggal) as tgl,
+                    COUNT(*) as jml_transaksi,
+                    SUM(total_belanja) as total_penjualan
+                  FROM transaksi 
+                  WHERE DATE(tanggal) BETWEEN '$tanggal_awal' AND '$tanggal_akhir'
+                  GROUP BY DATE(tanggal)
+                  ORDER BY tgl DESC";
+        
+        $result = $conn->query($query);
+        
+        // Cek apakah query berhasil
+        if (!$result) {
+            echo '<div class="error-box">❌ Error Query: ' . $conn->error . '</div>';
+        } else {
+            
+            // Hitung total keseluruhan
+            $total_keseluruhan = 0;
+            $total_transaksi = 0;
+            
+            $data_harian = [];
+            while ($row = $result->fetch_assoc()) {
+                $data_harian[] = $row;
+                $total_keseluruhan += $row['total_penjualan'];
+                $total_transaksi += $row['jml_transaksi'];
+            }
+            
+            $rata_transaksi = $total_transaksi > 0 ? $total_keseluruhan / $total_transaksi : 0;
     ?>
 
     <!-- Summary Cards -->
@@ -170,95 +185,57 @@ $tanggal_akhir = isset($_GET['tanggal_akhir']) ? $_GET['tanggal_akhir'] : date('
             <div class="value"><?= number_format($total_transaksi) ?>x</div>
         </div>
         <div class="summary-card">
-            <h3>💸 Total Diskon</h3>
-            <div class="value"><?= formatRupiah($total_diskon_keseluruhan) ?></div>
+            <h3>📊 Rata-rata Transaksi</h3>
+            <div class="value"><?= formatRupiah($rata_transaksi) ?></div>
         </div>
         <div class="summary-card">
-            <h3>📊 Rata-rata Transaksi</h3>
-            <div class="value"><?= $total_transaksi > 0 ? formatRupiah($total_keseluruhan / $total_transaksi) : 'Rp 0' ?></div>
+            <h3>📅 Periode</h3>
+            <div class="value" style="font-size: 16px;"><?= date('d/m/Y', strtotime($tanggal_awal)) ?> - <?= date('d/m/Y', strtotime($tanggal_akhir)) ?></div>
         </div>
     </div>
 
     <!-- Tabel Laporan Harian -->
     <div class="table-container">
-        <h3>Laporan Penjualan Harian</h3>
-        <?php if ($result->num_rows > 0): ?>
+        <h3>📅 Laporan Penjualan Harian</h3>
+        <?php if (count($data_harian) > 0): ?>
         <table>
             <thead>
                 <tr>
                     <th>Tanggal</th>
-                    <th>Transaksi</th>
-                    <th>Total Kotor</th>
-                    <th>Diskon</th>
-                    <th>Total Bersih</th>
-                    <th>Rata-rata</th>
+                    <th>Jumlah Transaksi</th>
+                    <th>Total Penjualan</th>
+                    <th>Rata-rata per Transaksi</th>
                 </tr>
             </thead>
             <tbody>
-                <?php while ($row = $result->fetch_assoc()): ?>
+                <?php foreach ($data_harian as $row): ?>
                 <tr>
-                    <td><?= date('d/m/Y', strtotime($row['tgl'])) ?></td>
+                    <td><strong><?= date('d/m/Y', strtotime($row['tgl'])) ?></strong></td>
                     <td><?= number_format($row['jml_transaksi']) ?>x</td>
-                    <td><?= formatRupiah($row['total_kotor']) ?></td>
-                    <td style="color:green;"><?= formatRupiah($row['total_diskon']) ?></td>
-                    <td><strong><?= formatRupiah($row['total_bersih']) ?></strong></td>
-                    <td><?= formatRupiah($row['total_bersih'] / $row['jml_transaksi']) ?></td>
+                    <td><?= formatRupiah($row['total_penjualan']) ?></td>
+                    <td><?= formatRupiah($row['total_penjualan'] / $row['jml_transaksi']) ?></td>
                 </tr>
-                <?php endwhile; ?>
+                <?php endforeach; ?>
             </tbody>
+            <tfoot>
+                <tr style="background:#f8f9fa; font-weight:bold;">
+                    <th>Total</th>
+                    <th><?= number_format($total_transaksi) ?>x</th>
+                    <th><?= formatRupiah($total_keseluruhan) ?></th>
+                    <th><?= formatRupiah($rata_transaksi) ?></th>
+                </tr>
+            </tfoot>
         </table>
         <?php else: ?>
-        <p style="text-align:center; padding:20px;">Belum ada data transaksi pada periode <?= date('d/m/Y', strtotime($tanggal_awal)) ?> - <?= date('d/m/Y', strtotime($tanggal_akhir)) ?></p>
+        <p style="text-align:center; padding:20px;">⚠️ Belum ada data transaksi pada periode <?= date('d/m/Y', strtotime($tanggal_awal)) ?> - <?= date('d/m/Y', strtotime($tanggal_akhir)) ?></p>
+        <p style="text-align:center; padding:10px;">Silakan buat transaksi dulu di halaman <a href="index.php">Kasir</a></p>
         <?php endif; ?>
     </div>
 
-    <!-- Laporan Per Produk -->
-    <div class="table-container">
-        <h3>Laporan Penjualan Per Produk</h3>
-        <?php
-        $query_produk = "SELECT 
-                            nama_barang,
-                            SUM(qty) as total_terjual,
-                            SUM(subtotal_setelah_diskon) as total_penjualan,
-                            COUNT(DISTINCT no_invoice) as jml_transaksi
-                          FROM detail_transaksi d
-                          JOIN transaksi t ON d.no_invoice = t.no_invoice
-                          WHERE DATE(t.tanggal) BETWEEN '$tanggal_awal' AND '$tanggal_akhir'
-                          GROUP BY nama_barang
-                          ORDER BY total_terjual DESC
-                          LIMIT 20";
-        
-        $result_produk = $conn->query($query_produk);
-        ?>
-        
-        <?php if ($result_produk->num_rows > 0): ?>
-        <table>
-            <thead>
-                <tr>
-                    <th>Nama Produk</th>
-                    <th>Terjual</th>
-                    <th>Transaksi</th>
-                    <th>Total Penjualan</th>
-                    <th>Kontribusi</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php while ($row = $result_produk->fetch_assoc()): ?>
-                <?php $kontribusi = $total_keseluruhan > 0 ? ($row['total_penjualan'] / $total_keseluruhan) * 100 : 0; ?>
-                <tr>
-                    <td><strong><?= htmlspecialchars($row['nama_barang']) ?></strong></td>
-                    <td><?= number_format($row['total_terjual']) ?> pcs</td>
-                    <td><?= number_format($row['jml_transaksi']) ?>x</td>
-                    <td><?= formatRupiah($row['total_penjualan']) ?></td>
-                    <td><?= number_format($kontribusi, 1) ?>%</td>
-                </tr>
-                <?php endwhile; ?>
-            </tbody>
-        </table>
-        <?php else: ?>
-        <p style="text-align:center; padding:20px;">Belum ada data penjualan produk</p>
-        <?php endif; ?>
-    </div>
+    <?php
+        } // end if query success
+    } // end if connection
+    ?>
 
     <div class="footer">
         <p>Dicetak: <?= date('d/m/Y H:i:s') ?></p>
