@@ -2,26 +2,57 @@
 require_once 'config.php';
 session_start();
 
-// Ambil semua data barang
 $result = $conn->query("SELECT * FROM barang ORDER BY kategori, nama_barang");
 $barangList = [];
 while ($row = $result->fetch_assoc()) {
     $barangList[] = $row;
 }
 ?>
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manajemen Barang - POS Toko</title>
+    <title>Kelola Barang - POS Toko</title>
     <link rel="stylesheet" href="style.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
-        .form-container {
-            background: white;
-            padding: 20px;
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Segoe UI', sans-serif;
+            min-height: 100vh;
+        }
+        .dashboard-container { padding: 20px; max-width: 1200px; margin: 0 auto; }
+        .dashboard-header {
+            background: rgba(255,255,255,0.95);
             border-radius: 20px;
+            padding: 20px 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+        }
+        .nav-buttons {
+            margin-top: 15px;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .btn-nav {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 10px 20px;
+            text-decoration: none;
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .form-card {
+            background: white;
+            border-radius: 20px;
+            padding: 20px;
             margin-bottom: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
         }
         .form-group {
             margin-bottom: 15px;
@@ -30,20 +61,40 @@ while ($row = $result->fetch_assoc()) {
             display: block;
             margin-bottom: 5px;
             font-weight: bold;
+            color: #2c3e4e;
         }
         .form-group input, .form-group select {
             width: 100%;
             padding: 10px;
             border: 1px solid #ddd;
-            border-radius: 8px;
+            border-radius: 10px;
         }
         .btn-submit {
-            background: #27ae60;
+            background: linear-gradient(135deg, #27ae60 0%, #219a52 100%);
             color: white;
             padding: 10px 20px;
             border: none;
-            border-radius: 8px;
+            border-radius: 10px;
             cursor: pointer;
+        }
+        .table-card {
+            background: white;
+            border-radius: 20px;
+            padding: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ecf0f1;
+        }
+        th {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
         }
         .btn-edit {
             background: #3498db;
@@ -61,93 +112,88 @@ while ($row = $result->fetch_assoc()) {
             border-radius: 5px;
             cursor: pointer;
         }
-        .alert {
-            padding: 10px;
-            border-radius: 8px;
-            margin-bottom: 20px;
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
         }
-        .alert-success {
-            background: #d4edda;
-            color: #155724;
+        .modal-content {
+            background: white;
+            margin: 5% auto;
+            padding: 20px;
+            width: 90%;
+            max-width: 500px;
+            border-radius: 20px;
         }
-        .alert-error {
-            background: #f8d7da;
-            color: #721c24;
+        .grid-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        @media (max-width: 768px) {
+            .grid-2 { grid-template-columns: 1fr; }
         }
     </style>
 </head>
 <body>
-<div class="dashboard">
-    <div class="header">
-        <div class="logo">
-            <h1>📦 Manajemen Barang</h1>
-            <p>Tambah / Edit / Hapus Barang</p>
-        </div>
+<div class="dashboard-container">
+    <div class="dashboard-header">
+        <h1><i class="fas fa-edit"></i> Kelola Barang Super Keren</h1>
+        <p>Tambah, edit, atau hapus data barang</p>
         <div class="nav-buttons">
-            <a href="index.php" class="btn-nav">🛒 Kasir</a>
-            <a href="manajemen_barang.php" class="btn-nav">📦 Manajemen Barang</a>
-            <a href="laporan.php" class="btn-nav">📊 Laporan</a>
+            <a href="dashboard.php" class="btn-nav"><i class="fas fa-chart-line"></i> Dashboard</a>
+            <a href="index.php" class="btn-nav"><i class="fas fa-cash-register"></i> Kasir</a>
+            <a href="jurnal_penjualan.php" class="btn-nav"><i class="fas fa-book"></i> Jurnal</a>
+            <a href="monitoring_stock.php" class="btn-nav"><i class="fas fa-boxes"></i> Monitoring</a>
+            <a href="manajemen_barang.php" class="btn-nav"><i class="fas fa-edit"></i> Kelola</a>
+            <a href="laporan.php" class="btn-nav"><i class="fas fa-file-alt"></i> Laporan</a>
         </div>
     </div>
 
-    <?php if (isset($_GET['success'])): ?>
-        <div class="alert alert-success">
-            <?php 
-                if ($_GET['success'] == 1) echo "✅ Barang berhasil ditambahkan!";
-                if ($_GET['success'] == 2) echo "✅ Barang berhasil diupdate!";
-                if ($_GET['success'] == 3) echo "✅ Barang berhasil dihapus!";
-            ?>
-        </div>
-    <?php endif; ?>
-
-    <?php if (isset($_GET['error'])): ?>
-        <div class="alert alert-error">
-            <?php 
-                if ($_GET['error'] == 1) echo "❌ Gagal menambahkan barang!";
-                if ($_GET['error'] == 2) echo "❌ Gagal mengupdate barang!";
-                if ($_GET['error'] == 3) echo "❌ Gagal menghapus barang!";
-            ?>
-        </div>
-    <?php endif; ?>
-
-    <!-- Form Tambah Barang -->
-    <div class="form-container">
-        <h3>Tambah Barang Baru</h3>
+    <div class="form-card">
+        <h3><i class="fas fa-plus-circle"></i> Tambah Barang Baru</h3>
         <form action="proses.php?action=tambah_barang" method="POST">
-            <div class="form-group">
-                <label>Kode Barang</label>
-                <input type="text" name="kode_barang" required placeholder="Contoh: BRG001">
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Kode Barang</label>
+                    <input type="text" name="kode_barang" required placeholder="Contoh: BRG001">
+                </div>
+                <div class="form-group">
+                    <label>Nama Barang</label>
+                    <input type="text" name="nama_barang" required>
+                </div>
+                <div class="form-group">
+                    <label>Kategori</label>
+                    <select name="kategori" required>
+                        <option value="display">🏪 Barang Display (Eceran)</option>
+                        <option value="simpanan">📦 Barang Simpanan (Grosir)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Harga Beli</label>
+                    <input type="number" name="harga_beli" required>
+                </div>
+                <div class="form-group">
+                    <label>Harga Jual</label>
+                    <input type="number" name="harga_jual" required>
+                </div>
+                <div class="form-group">
+                    <label>Stok Awal</label>
+                    <input type="number" name="stok" required>
+                </div>
             </div>
-            <div class="form-group">
-                <label>Nama Barang</label>
-                <input type="text" name="nama_barang" required>
-            </div>
-            <div class="form-group">
-                <label>Kategori</label>
-                <select name="kategori" required>
-                    <option value="display">Barang Display (Eceran)</option>
-                    <option value="simpanan">Barang Simpanan (Grosir)</option>
-                </select>
-            </div>
-            <div class="form-group">
-                <label>Harga Beli</label>
-                <input type="number" name="harga_beli" required>
-            </div>
-            <div class="form-group">
-                <label>Harga Jual</label>
-                <input type="number" name="harga_jual" required>
-            </div>
-            <div class="form-group">
-                <label>Stok Awal</label>
-                <input type="number" name="stok" required>
-            </div>
-            <button type="submit" class="btn-submit">➕ Tambah Barang</button>
+            <button type="submit" class="btn-submit"><i class="fas fa-save"></i> Simpan Barang</button>
         </form>
     </div>
 
-    <!-- Tabel Daftar Barang -->
-    <div class="table-container">
-        <h3>Daftar Semua Barang</h3>
+    <div class="table-card">
+        <h3><i class="fas fa-list"></i> Daftar Semua Barang</h3>
+        <div style="overflow-x: auto;">
         <table>
             <thead>
                 <tr>
@@ -164,26 +210,26 @@ while ($row = $result->fetch_assoc()) {
                 <?php foreach ($barangList as $barang): ?>
                 <tr>
                     <td><?= htmlspecialchars($barang['kode_barang']) ?></td>
-                    <td><?= htmlspecialchars($barang['nama_barang']) ?></td>
+                    <td><strong><?= htmlspecialchars($barang['nama_barang']) ?></strong></td>
                     <td><?= $barang['kategori'] == 'display' ? '🏪 Display' : '📦 Simpanan' ?></td>
                     <td><?= formatRupiah($barang['harga_beli']) ?></td>
                     <td><?= formatRupiah($barang['harga_jual']) ?></td>
-                    <td><?= $barang['stok'] ?></td>
+                    <td><span style="font-size:18px; font-weight:bold;"><?= $barang['stok'] ?></span></td>
                     <td>
-                        <button class="btn-edit" onclick="editBarang(<?= htmlspecialchars(json_encode($barang)) ?>)">✏️ Edit</button>
-                        <button class="btn-delete" onclick="if(confirm('Yakin hapus?')) location.href='proses.php?action=hapus_barang&id=<?= $barang['id'] ?>'">🗑️ Hapus</button>
+                        <button class="btn-edit" onclick="editBarang(<?= htmlspecialchars(json_encode($barang)) ?>)"><i class="fas fa-edit"></i> Edit</button>
+                        <button class="btn-delete" onclick="if(confirm('Yakin hapus?')) location.href='proses.php?action=hapus_barang&id=<?= $barang['id'] ?>'"><i class="fas fa-trash"></i> Hapus</button>
                     </td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 
-<!-- Modal Edit -->
 <div id="editModal" class="modal">
     <div class="modal-content">
-        <h3>Edit Barang</h3>
+        <h3><i class="fas fa-edit"></i> Edit Barang</h3>
         <form id="editForm" action="proses.php?action=edit_barang" method="POST">
             <input type="hidden" name="id" id="edit_id">
             <div class="form-group">
@@ -213,8 +259,8 @@ while ($row = $result->fetch_assoc()) {
                 <label>Stok</label>
                 <input type="number" name="stok" id="edit_stok" required>
             </div>
-            <button type="submit" class="btn-submit">💾 Update</button>
-            <button type="button" onclick="closeModal()" style="background:#95a5a6;">Batal</button>
+            <button type="submit" class="btn-submit"><i class="fas fa-save"></i> Update</button>
+            <button type="button" onclick="closeModal()" style="background:#95a5a6; padding:10px 20px; border:none; border-radius:10px; cursor:pointer;">Batal</button>
         </form>
     </div>
 </div>
