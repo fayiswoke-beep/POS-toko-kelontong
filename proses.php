@@ -9,8 +9,7 @@ $action = $_GET['action'] ?? $_POST['action'] ?? '';
 if ($action == 'get_products' && $_SERVER['REQUEST_METHOD'] == 'GET') {
     $kategori = $_GET['kategori'] ?? 'display';
     
-    // Prepared statement untuk keamanan
-    $stmt = $conn->prepare("SELECT id, kode_barang, nama_barang, harga_jual, stok FROM barang WHERE kategori = ? ORDER BY nama_barang");
+    $stmt = $conn->prepare("SELECT id, kode_barang, nama_barang, harga_jual, stok, minimal_stok FROM barang WHERE kategori = ? ORDER BY nama_barang");
     $stmt->bind_param("s", $kategori);
     $stmt->execute();
     $result = $stmt->get_result();
@@ -25,11 +24,12 @@ if ($action == 'get_products' && $_SERVER['REQUEST_METHOD'] == 'GET') {
     exit;
 }
 
-// POST: Proses checkout
+// POST: Proses checkout dengan diskon
 if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
     $cartJson = $_POST['cart'] ?? '';
     $totalBayar = (int)($_POST['total'] ?? 0);
     $bayar = (int)($_POST['bayar'] ?? 0);
+    $diskonGlobal = (int)($_POST['diskon'] ?? 0);
     $kembali = $bayar - $totalBayar;
     
     if ($kembali < 0) {
@@ -43,6 +43,13 @@ if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
         exit;
     }
     
+    // Hitung subtotal
+    $subtotal = 0;
+    foreach ($cart as $item) {
+        $subtotal += $item['price'] * $item['qty'];
+    }
+    $totalSetelahDiskon = $totalBayar;
+    
     // Mulai transaksi database
     $conn->begin_transaction();
     
@@ -50,9 +57,9 @@ if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
         // Generate no invoice
         $noInvoice = generateNoInvoice($conn);
         
-        // Insert ke tabel transaksi
-        $stmt = $conn->prepare("INSERT INTO transaksi (no_invoice, total_belanja, bayar, kembali) VALUES (?, ?, ?, ?)");
-        $stmt->bind_param("siii", $noInvoice, $totalBayar, $bayar, $kembali);
+        // Insert ke tabel transaksi (dengan diskon)
+        $stmt = $conn->prepare("INSERT INTO transaksi (no_invoice, total_belanja, diskon, total_setelah_diskon, bayar, kembali) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt->bind_param("siiiii", $noInvoice, $subtotal, $diskonGlobal, $totalSetelahDiskon, $bayar, $kembali);
         $stmt->execute();
         $stmt->close();
         
@@ -62,11 +69,21 @@ if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
             $namaBarang = $item['name'];
             $hargaJual = $item['price'];
             $qty = $item['qty'];
-            $subtotal = $hargaJual * $qty;
+            $subtotalItem = $hargaJual * $qty;
+            $diskonItem = $item['diskonItem'] ?? 0;
+            $subtotalSetelahDiskon = $subtotalItem - ($subtotalItem * $diskonItem / 100);
+            
+            // Ambil stok sebelum update untuk log
+            $stmtStock = $conn->prepare("SELECT stok FROM barang WHERE id = ?");
+            $stmtStock->bind_param("i", $barangId);
+            $stmtStock->execute();
+            $resultStock = $stmtStock->get_result();
+            $stokSebelum = $resultStock->fetch_assoc()['stok'];
+            $stmtStock->close();
             
             // Insert detail
-            $stmt = $conn->prepare("INSERT INTO detail_transaksi (no_invoice, barang_id, nama_barang, harga_jual, qty, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
-            $stmt->bind_param("sisiii", $noInvoice, $barangId, $namaBarang, $hargaJual, $qty, $subtotal);
+            $stmt = $conn->prepare("INSERT INTO detail_transaksi (no_invoice, barang_id, nama_barang, harga_jual, diskon_item, qty, subtotal, subtotal_setelah_diskon) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            $stmt->bind_param("sisiiiii", $noInvoice, $barangId, $namaBarang, $hargaJual, $diskonItem, $qty, $subtotalItem, $subtotalSetelahDiskon);
             $stmt->execute();
             $stmt->close();
             
@@ -75,6 +92,14 @@ if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
             $stmt->bind_param("ii", $qty, $barangId);
             $stmt->execute();
             $stmt->close();
+            
+            // Insert log stok
+            $stmtLog = $conn->prepare("INSERT INTO log_stok (barang_id, stok_sebelum, stok_sesudah, perubahan, keterangan) VALUES (?, ?, ?, ?, ?)");
+            $stokSesudah = $stokSebelum - $qty;
+            $keterangan = "Penjualan - Invoice: $noInvoice";
+            $stmtLog->bind_param("iiiii", $barangId, $stokSebelum, $stokSesudah, $qty, $keterangan);
+            $stmtLog->execute();
+            $stmtLog->close();
         }
         
         $conn->commit();
@@ -88,62 +113,25 @@ if ($action == 'checkout' && $_SERVER['REQUEST_METHOD'] == 'POST') {
     exit;
 }
 
-// POST: Tambah barang baru
-if ($action == 'tambah_barang' && $_SERVER['REQUEST_METHOD'] == 'POST') {
-    $kodeBarang = $_POST['kode_barang'] ?? '';
-    $namaBarang = $_POST['nama_barang'] ?? '';
-    $kategori = $_POST['kategori'] ?? 'display';
-    $hargaBeli = (int)($_POST['harga_beli'] ?? 0);
-    $hargaJual = (int)($_POST['harga_jual'] ?? 0);
-    $stok = (int)($_POST['stok'] ?? 0);
+// GET: Ambil detail transaksi untuk cetak PDF
+if ($action == 'get_transaksi' && $_SERVER['REQUEST_METHOD'] == 'GET') {
+    $noInvoice = $_GET['invoice'] ?? '';
     
-    $stmt = $conn->prepare("INSERT INTO barang (kode_barang, nama_barang, kategori, harga_beli, harga_jual, stok) VALUES (?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param("sssiii", $kodeBarang, $namaBarang, $kategori, $hargaBeli, $hargaJual, $stok);
-    
-    if ($stmt->execute()) {
-        header("Location: manajemen_barang.php?success=1");
-    } else {
-        header("Location: manajemen_barang.php?error=1");
-    }
+    // Ambil header transaksi
+    $stmt = $conn->prepare("SELECT * FROM transaksi WHERE no_invoice = ?");
+    $stmt->bind_param("s", $noInvoice);
+    $stmt->execute();
+    $transaksi = $stmt->get_result()->fetch_assoc();
     $stmt->close();
-    exit;
-}
-
-// POST: Edit barang
-if ($action == 'edit_barang' && $_SERVER['REQUEST_METHOD'] == 'POST') {
-    $id = (int)$_POST['id'];
-    $kodeBarang = $_POST['kode_barang'] ?? '';
-    $namaBarang = $_POST['nama_barang'] ?? '';
-    $kategori = $_POST['kategori'] ?? 'display';
-    $hargaBeli = (int)($_POST['harga_beli'] ?? 0);
-    $hargaJual = (int)($_POST['harga_jual'] ?? 0);
-    $stok = (int)($_POST['stok'] ?? 0);
     
-    $stmt = $conn->prepare("UPDATE barang SET kode_barang=?, nama_barang=?, kategori=?, harga_beli=?, harga_jual=?, stok=? WHERE id=?");
-    $stmt->bind_param("sssiiii", $kodeBarang, $namaBarang, $kategori, $hargaBeli, $hargaJual, $stok, $id);
-    
-    if ($stmt->execute()) {
-        header("Location: manajemen_barang.php?success=2");
-    } else {
-        header("Location: manajemen_barang.php?error=2");
-    }
+    // Ambil detail transaksi
+    $stmt = $conn->prepare("SELECT * FROM detail_transaksi WHERE no_invoice = ?");
+    $stmt->bind_param("s", $noInvoice);
+    $stmt->execute();
+    $details = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     $stmt->close();
-    exit;
-}
-
-// GET: Hapus barang
-if ($action == 'hapus_barang' && $_SERVER['REQUEST_METHOD'] == 'GET') {
-    $id = (int)$_GET['id'];
     
-    $stmt = $conn->prepare("DELETE FROM barang WHERE id = ?");
-    $stmt->bind_param("i", $id);
-    
-    if ($stmt->execute()) {
-        header("Location: manajemen_barang.php?success=3");
-    } else {
-        header("Location: manajemen_barang.php?error=3");
-    }
-    $stmt->close();
+    echo json_encode(['success' => true, 'transaksi' => $transaksi, 'details' => $details]);
     exit;
 }
 
