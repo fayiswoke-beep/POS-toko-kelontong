@@ -6,56 +6,39 @@ session_start();
 $tanggal_awal = isset($_GET['tanggal_awal']) ? $_GET['tanggal_awal'] : date('Y-m-01');
 $tanggal_akhir = isset($_GET['tanggal_akhir']) ? $_GET['tanggal_akhir'] : date('Y-m-d');
 
-// Cek kolom yang tersedia di database
-$columns = $conn->query("SHOW COLUMNS FROM transaksi");
-$has_diskon = false;
-$has_total_setelah_diskon = false;
-
-while ($col = $columns->fetch_assoc()) {
-    if ($col['Field'] == 'diskon') $has_diskon = true;
-    if ($col['Field'] == 'total_setelah_diskon') $has_total_setelah_diskon = true;
-}
-
-// Tentukan kolom yang dipakai
-$kolom_total = $has_total_setelah_diskon ? 'total_setelah_diskon' : 'total_belanja';
-$kolom_diskon = $has_diskon ? 'diskon' : '0 as diskon';
-
-// Query laporan harian
+// Query laporan harian - SEDERHANA, tanpa alias rumit
 $query_harian = "SELECT 
                     DATE(tanggal) as tgl,
                     COUNT(*) as jml_transaksi,
-                    SUM(total_belanja) as total_kotor,
-                    SUM($kolom_diskon) as total_diskon,
-                    SUM($kolom_total) as total_bersih
+                    SUM(total_belanja) as total_penjualan
                   FROM transaksi 
                   WHERE DATE(tanggal) BETWEEN '$tanggal_awal' AND '$tanggal_akhir'
                   GROUP BY DATE(tanggal)
                   ORDER BY tgl DESC";
 
 $result_harian = $conn->query($query_harian);
+
+if (!$result_harian) {
+    die("Error Query: " . $conn->error);
+}
+
 $laporan_harian = [];
-$total_kotor_all = 0;
-$total_diskon_all = 0;
-$total_bersih_all = 0;
+$total_penjualan_all = 0;
 $total_transaksi_all = 0;
 
 while ($row = $result_harian->fetch_assoc()) {
     $laporan_harian[] = $row;
-    $total_kotor_all += $row['total_kotor'];
-    $total_diskon_all += $row['total_diskon'];
-    $total_bersih_all += $row['total_bersih'];
+    $total_penjualan_all += $row['total_penjualan'];
     $total_transaksi_all += $row['jml_transaksi'];
 }
 
-// Query laporan per produk
+// Query laporan per produk - SEDERHANA
 $query_produk = "SELECT 
                     nama_barang,
                     SUM(qty) as total_terjual,
                     SUM(subtotal) as total_penjualan,
                     COUNT(DISTINCT no_invoice) as jml_transaksi
-                  FROM detail_transaksi d
-                  JOIN transaksi t ON d.no_invoice = t.no_invoice
-                  WHERE DATE(t.tanggal) BETWEEN '$tanggal_awal' AND '$tanggal_akhir'
+                  FROM detail_transaksi
                   GROUP BY nama_barang
                   ORDER BY total_terjual DESC
                   LIMIT 10";
@@ -66,7 +49,7 @@ while ($row = $result_produk->fetch_assoc()) {
     $laporan_produk[] = $row;
 }
 
-$rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaksi_all : 0;
+$rata_transaksi = $total_transaksi_all > 0 ? $total_penjualan_all / $total_transaksi_all : 0;
 ?>
 
 <!DOCTYPE html>
@@ -361,7 +344,7 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
         <div class="stat-card">
             <div class="stat-info">
                 <h3><i class="fas fa-money-bill-wave"></i> Total Pendapatan</h3>
-                <div class="value"><?= formatRupiah($total_bersih_all) ?></div>
+                <div class="value"><?= formatRupiah($total_penjualan_all) ?></div>
             </div>
             <div class="stat-icon">
                 <i class="fas fa-chart-line"></i>
@@ -378,20 +361,20 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
         </div>
         <div class="stat-card">
             <div class="stat-info">
-                <h3><i class="fas fa-tag"></i> Total Diskon</h3>
-                <div class="value"><?= formatRupiah($total_diskon_all) ?></div>
-            </div>
-            <div class="stat-icon">
-                <i class="fas fa-percent"></i>
-            </div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-info">
                 <h3><i class="fas fa-chart-simple"></i> Rata-rata Transaksi</h3>
                 <div class="value"><?= formatRupiah($rata_transaksi) ?></div>
             </div>
             <div class="stat-icon">
                 <i class="fas fa-calculator"></i>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-info">
+                <h3><i class="fas fa-calendar"></i> Periode</h3>
+                <div class="value" style="font-size: 16px;"><?= date('d/m/Y', strtotime($tanggal_awal)) ?> - <?= date('d/m/Y', strtotime($tanggal_akhir)) ?></div>
+            </div>
+            <div class="stat-icon">
+                <i class="fas fa-calendar-alt"></i>
             </div>
         </div>
     </div>
@@ -437,10 +420,8 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
                 <tr>
                     <th>Tanggal</th>
                     <th>Jumlah Transaksi</th>
-                    <th>Total Kotor</th>
-                    <th>Diskon</th>
-                    <th>Total Bersih</th>
-                    <th>Rata-rata</th>
+                    <th>Total Penjualan</th>
+                    <th>Rata-rata per Transaksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -448,10 +429,8 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
                 <tr>
                     <td><strong><i class="far fa-calendar-alt"></i> <?= date('d/m/Y', strtotime($row['tgl'])) ?></strong></td>
                     <td><?= number_format($row['jml_transaksi']) ?>x</span></td>
-                    <td><?= formatRupiah($row['total_kotor']) ?></span></td>
-                    <td style="color: #e67e22;"><?= formatRupiah($row['total_diskon']) ?></span></td>
-                    <td><strong><?= formatRupiah($row['total_bersih']) ?></strong></td>
-                    <td><?= formatRupiah($row['total_bersih'] / $row['jml_transaksi']) ?></span></td>
+                    <td><?= formatRupiah($row['total_penjualan']) ?></span></td>
+                    <td><?= formatRupiah($row['total_penjualan'] / $row['jml_transaksi']) ?></span></td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>
@@ -459,9 +438,7 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
                 <tr>
                     <th>Total</th>
                     <th><?= number_format($total_transaksi_all) ?>x</th>
-                    <th><?= formatRupiah($total_kotor_all) ?></th>
-                    <th><?= formatRupiah($total_diskon_all) ?></th>
-                    <th><?= formatRupiah($total_bersih_all) ?></th>
+                    <th><?= formatRupiah($total_penjualan_all) ?></th>
                     <th><?= formatRupiah($rata_transaksi) ?></th>
                 </tr>
             </tfoot>
@@ -495,7 +472,7 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
                 <?php 
                 $no = 1;
                 foreach ($laporan_produk as $row): 
-                    $kontribusi = $total_bersih_all > 0 ? ($row['total_penjualan'] / $total_bersih_all) * 100 : 0;
+                    $kontribusi = $total_penjualan_all > 0 ? ($row['total_penjualan'] / $total_penjualan_all) * 100 : 0;
                 ?>
                 <tr>
                     <td><?= $no++ ?></td>
@@ -532,7 +509,7 @@ $rata_transaksi = $total_transaksi_all > 0 ? $total_bersih_all / $total_transaks
 <script>
 // Data untuk grafik
 const labels = <?= json_encode(array_reverse(array_column($laporan_harian, 'tgl'))) ?>;
-const dataPenjualan = <?= json_encode(array_reverse(array_column($laporan_harian, 'total_bersih'))) ?>;
+const dataPenjualan = <?= json_encode(array_reverse(array_column($laporan_harian, 'total_penjualan'))) ?>;
 const dataTransaksi = <?= json_encode(array_reverse(array_column($laporan_harian, 'jml_transaksi'))) ?>;
 
 // Format tanggal untuk label
@@ -678,8 +655,8 @@ new Chart(ctx3, {
 });
 
 // Grafik Kontribusi Penjualan per Produk
-const productContributions = <?= json_encode(array_map(function($item) use ($total_bersih_all) {
-    return $total_bersih_all > 0 ? ($item['total_penjualan'] / $total_bersih_all) * 100 : 0;
+const productContributions = <?= json_encode(array_map(function($item) use ($total_penjualan_all) {
+    return $total_penjualan_all > 0 ? ($item['total_penjualan'] / $total_penjualan_all) * 100 : 0;
 }, array_slice($laporan_produk, 0, 5))) ?>;
 
 const ctx4 = document.getElementById('contributionChart').getContext('2d');
