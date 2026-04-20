@@ -7,9 +7,27 @@ $hari_ini = date('Y-m-d');
 $bulan_ini = date('Y-m-01');
 $tahun_ini = date('Y-01-01');
 
+// Cek kolom yang tersedia di database
+$columns = $conn->query("SHOW COLUMNS FROM transaksi");
+$has_total_setelah_diskon = false;
+$has_diskon = false;
+
+while ($col = $columns->fetch_assoc()) {
+    if ($col['Field'] == 'total_setelah_diskon') {
+        $has_total_setelah_diskon = true;
+    }
+    if ($col['Field'] == 'diskon') {
+        $has_diskon = true;
+    }
+}
+
+// Tentukan kolom yang dipakai
+$kolom_total = $has_total_setelah_diskon ? 'total_setelah_diskon' : 'total_belanja';
+$kolom_diskon = $has_diskon ? 'diskon' : '0 as diskon';
+
 // Total hari ini
 $query_hari_ini = "SELECT 
-                    COALESCE(SUM(total_setelah_diskon), 0) as total,
+                    COALESCE(SUM($kolom_total), 0) as total,
                     COUNT(*) as transaksi
                   FROM transaksi 
                   WHERE DATE(tanggal) = '$hari_ini'";
@@ -18,7 +36,7 @@ $data_hari_ini = $result->fetch_assoc();
 
 // Total bulan ini
 $query_bulan_ini = "SELECT 
-                    COALESCE(SUM(total_setelah_diskon), 0) as total,
+                    COALESCE(SUM($kolom_total), 0) as total,
                     COUNT(*) as transaksi
                   FROM transaksi 
                   WHERE DATE(tanggal) BETWEEN '$bulan_ini' AND '$hari_ini'";
@@ -27,7 +45,7 @@ $data_bulan_ini = $result->fetch_assoc();
 
 // Total tahun ini
 $query_tahun_ini = "SELECT 
-                    COALESCE(SUM(total_setelah_diskon), 0) as total,
+                    COALESCE(SUM($kolom_total), 0) as total,
                     COUNT(*) as transaksi
                   FROM transaksi 
                   WHERE DATE(tanggal) BETWEEN '$tahun_ini' AND '$hari_ini'";
@@ -36,7 +54,7 @@ $data_tahun_ini = $result->fetch_assoc();
 
 // Total semua waktu
 $query_semua = "SELECT 
-                COALESCE(SUM(total_setelah_diskon), 0) as total,
+                COALESCE(SUM($kolom_total), 0) as total,
                 COUNT(*) as transaksi
               FROM transaksi";
 $result = $conn->query($query_semua);
@@ -45,7 +63,7 @@ $data_semua = $result->fetch_assoc();
 // Data untuk grafik 7 hari terakhir
 $query_7_hari = "SELECT 
                     DATE(tanggal) as tgl,
-                    COALESCE(SUM(total_setelah_diskon), 0) as total
+                    COALESCE(SUM($kolom_total), 0) as total
                   FROM transaksi 
                   WHERE tanggal >= DATE_SUB(NOW(), INTERVAL 7 DAY)
                   GROUP BY DATE(tanggal)
@@ -60,7 +78,7 @@ while ($row = $result->fetch_assoc()) {
 $query_12_bulan = "SELECT 
                     MONTH(tanggal) as bulan,
                     YEAR(tanggal) as tahun,
-                    COALESCE(SUM(total_setelah_diskon), 0) as total
+                    COALESCE(SUM($kolom_total), 0) as total
                   FROM transaksi 
                   WHERE tanggal >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
                   GROUP BY YEAR(tanggal), MONTH(tanggal)
@@ -71,11 +89,11 @@ while ($row = $result->fetch_assoc()) {
     $chart_12_bulan[] = $row;
 }
 
-// Top 5 produk terlaris
+// Top 5 produk terlaris (pakai subtotal karena kolom subtotal_setelah_diskon mungkin tidak ada)
 $query_top_produk = "SELECT 
                         nama_barang,
                         SUM(qty) as terjual,
-                        SUM(subtotal_setelah_diskon) as total
+                        SUM(subtotal) as total
                       FROM detail_transaksi
                       GROUP BY nama_barang
                       ORDER BY terjual DESC
@@ -89,7 +107,7 @@ while ($row = $result->fetch_assoc()) {
 // Kategori penjualan (display vs simpanan)
 $query_kategori = "SELECT 
                       b.kategori,
-                      COALESCE(SUM(d.subtotal_setelah_diskon), 0) as total
+                      COALESCE(SUM(d.subtotal), 0) as total
                     FROM detail_transaksi d
                     JOIN barang b ON d.barang_id = b.id
                     GROUP BY b.kategori";
@@ -121,7 +139,6 @@ while ($row = $result->fetch_assoc()) {
     <title>Dashboard - POS Toko Kelontong</title>
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
         * {
@@ -149,7 +166,6 @@ while ($row = $result->fetch_assoc()) {
             padding: 20px 30px;
             margin-bottom: 30px;
             box-shadow: 0 10px 40px rgba(0,0,0,0.1);
-            backdrop-filter: blur(10px);
         }
 
         .dashboard-header h1 {
@@ -348,7 +364,6 @@ while ($row = $result->fetch_assoc()) {
             }
         }
 
-        /* Refresh button */
         .refresh-btn {
             background: #3498db;
             color: white;
@@ -501,6 +516,11 @@ while ($row = $result->fetch_assoc()) {
                         </td>
                     </tr>
                     <?php endforeach; ?>
+                    <?php if (empty($top_produk)): ?>
+                    <tr>
+                        <td colspan="5" style="text-align:center;">Belum ada data penjualan</td>
+                    </tr>
+                    <?php endif; ?>
                 </tbody>
             </table>
         </div>
@@ -519,6 +539,7 @@ const formattedLabels = labels7Hari.map(date => {
 });
 
 // Grafik 7 Hari
+<?php if (!empty($chart_7_hari)): ?>
 const ctx1 = document.getElementById('trendChart').getContext('2d');
 new Chart(ctx1, {
     type: 'line',
@@ -564,6 +585,7 @@ new Chart(ctx1, {
         }
     }
 });
+<?php endif; ?>
 
 // Grafik Bulanan
 const labelsBulan = <?= json_encode(array_map(function($item) {
@@ -572,6 +594,7 @@ const labelsBulan = <?= json_encode(array_map(function($item) {
 }, $chart_12_bulan)) ?>;
 const dataBulan = <?= json_encode(array_column($chart_12_bulan, 'total')) ?>;
 
+<?php if (!empty($chart_12_bulan)): ?>
 const ctx2 = document.getElementById('monthlyChart').getContext('2d');
 new Chart(ctx2, {
     type: 'bar',
@@ -610,11 +633,13 @@ new Chart(ctx2, {
         }
     }
 });
+<?php endif; ?>
 
 // Top 5 Produk
 const productNames = <?= json_encode(array_column($top_produk, 'nama_barang')) ?>;
 const productSales = <?= json_encode(array_column($top_produk, 'terjual')) ?>;
 
+<?php if (!empty($top_produk)): ?>
 const ctx3 = document.getElementById('topProductsChart').getContext('2d');
 new Chart(ctx3, {
     type: 'doughnut',
@@ -641,6 +666,7 @@ new Chart(ctx3, {
         }
     }
 });
+<?php endif; ?>
 
 // Kategori Penjualan
 const kategoriNama = <?= json_encode(array_map(function($item) {
@@ -648,6 +674,7 @@ const kategoriNama = <?= json_encode(array_map(function($item) {
 }, $kategori_data)) ?>;
 const kategoriTotal = <?= json_encode(array_column($kategori_data, 'total')) ?>;
 
+<?php if (!empty($kategori_data)): ?>
 const ctx4 = document.getElementById('categoryChart').getContext('2d');
 new Chart(ctx4, {
     type: 'pie',
@@ -674,6 +701,7 @@ new Chart(ctx4, {
         }
     }
 });
+<?php endif; ?>
 
 // Jam Sibuk
 const jamLabels = <?= json_encode(array_map(function($item) {
@@ -681,6 +709,7 @@ const jamLabels = <?= json_encode(array_map(function($item) {
 }, $jam_sibuk)) ?>;
 const jamData = <?= json_encode(array_column($jam_sibuk, 'transaksi')) ?>;
 
+<?php if (!empty($jam_sibuk)): ?>
 const ctx5 = document.getElementById('hourlyChart').getContext('2d');
 new Chart(ctx5, {
     type: 'line',
@@ -708,6 +737,7 @@ new Chart(ctx5, {
         }
     }
 });
+<?php endif; ?>
 </script>
 </body>
 </html>
